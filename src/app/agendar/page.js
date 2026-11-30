@@ -214,7 +214,7 @@ Meu agendamento no *Studio Yas* foi confirmado! ✨
 A beleza mora nos detalhes. 🤎`;
 
     window.location.href =
-      `https://wa.me/?text=${encodeURIComponent(mensagem)}`;
+      `https://wa.me/5512992126289?text=${encodeURIComponent(mensagem)}`;
   }
 
   function novoAgendamento() {
