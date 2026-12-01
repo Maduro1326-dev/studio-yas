@@ -1,26 +1,110 @@
 
+"use client";
+
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { FaInstagram, FaFacebookF } from "react-icons/fa";
+import { createClient } from "@supabase/supabase-js";
 
-const services = [
-  {
-    name: "Alongamento Molde F1",
-    price: "R$ 190",
-    description: "Alongamento com acabamento elegante e sofisticado.",
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+);
+
+const serviceDetails = {
+  "Esmaltação em gel": {
+    order: 1,
+    description:
+      "Unhas impecáveis, com brilho intenso e acabamento de longa duração.",
   },
-  {
-    name: "Blindagem",
-    price: "R$ 130",
-    description: "Proteção e resistência para suas unhas naturais.",
+  "Blindagem de unhas": {
+    order: 2,
+    description:
+      "Proteção e resistência para suas unhas naturais, preservando sua beleza.",
   },
-  {
-    name: "Banho de Gel",
-    price: "R$ 160",
-    description: "Estrutura e brilho para valorizar suas unhas.",
+  "Banho de gel": {
+    order: 3,
+    description:
+      "Reforço da estrutura das unhas naturais, proporcionando resistência, brilho e acabamento delicado.",
   },
-];
+  "Alongamento molde F1": {
+    order: 4,
+    description:
+      "Alongamento personalizado com acabamento natural, elegante e sofisticado.",
+  },
+  "Manutenção molde F1": {
+    order: 5,
+    description:
+      "Renovação da estrutura do alongamento, preservando a beleza e o acabamento das unhas.",
+  },
+  "Design de sobrancelha": {
+    order: 6,
+    description:
+      "Design personalizado para valorizar seus traços e realçar a beleza natural do seu olhar.",
+  },
+  "Design de sobrancelha + Henna": {
+    order: 7,
+    description:
+      "Modelagem e preenchimento com henna para sobrancelhas mais definidas e harmoniosas.",
+  },
+  "Remoção de gel": {
+    order: 8,
+    description:
+      "Remoção cuidadosa do gel, respeitando a integridade das unhas naturais.",
+  },
+  "Repor unhas/cada": {
+    order: 9,
+    description:
+      "Reposição individual de unha danificada ou quebrada. Valor por unidade.",
+  },
+  "SPA dos pés": {
+    order: 10,
+    description:
+      "Um momento de relaxamento e cuidado, proporcionando hidratação, maciez e bem-estar aos seus pés.",
+  },
+};
+
+function formatPrice(price) {
+  return Number(price).toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
 
 export default function Home() {
+  const [services, setServices] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    async function loadServices() {
+      try {
+        const { data, error } = await supabase
+          .from("services")
+          .select("id, name, price, duration_minutes")
+          .eq("active", true)
+          .order("name");
+
+        if (error) throw error;
+
+        const sortedServices = [...(data || [])].sort(
+          (a, b) =>
+            (serviceDetails[a.name]?.order ?? 999) -
+            (serviceDetails[b.name]?.order ?? 999)
+        );
+
+        setServices(sortedServices);
+      } catch (err) {
+        console.error("Erro ao carregar serviços:", err);
+        setError(true);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadServices();
+  }, []);
+
   return (
     <main className="flex min-h-screen flex-col items-center justify-center px-5 py-12">
       <section className="studio-card text-center">
@@ -78,10 +162,29 @@ export default function Home() {
             Um cuidado especial para você
           </h2>
 
+          {loading && (
+            <p className="py-6 text-sm text-[#673016]/70">
+              Carregando nossos procedimentos...
+            </p>
+          )}
+
+          {error && (
+            <p className="py-6 text-sm text-[#673016]/70">
+              Não foi possível carregar os procedimentos.
+              Consulte nossos serviços na página de agendamento.
+            </p>
+          )}
+
+          {!loading && !error && services.length === 0 && (
+            <p className="py-6 text-sm text-[#673016]/70">
+              Em breve, novos procedimentos.
+            </p>
+          )}
+
           <div className="grid gap-4">
             {services.map((service) => (
               <div
-                key={service.name}
+                key={service.id}
                 className="rounded-2xl border border-[#C89B89]/40 bg-[#F4E5DC]/50 p-5 text-left"
               >
                 <div className="flex items-start justify-between gap-3">
@@ -90,12 +193,13 @@ export default function Home() {
                   </h3>
 
                   <span className="shrink-0 font-semibold text-[#673016]">
-                    {service.price}
+                    {formatPrice(service.price)}
                   </span>
                 </div>
 
                 <p className="mt-2 text-sm leading-relaxed text-[#673016]/80">
-                  {service.description}
+                  {serviceDetails[service.name]?.description ||
+                    "Um cuidado especial, pensado para realçar sua beleza."}
                 </p>
 
                 <Link
@@ -163,7 +267,7 @@ export default function Home() {
           </div>
 
           <p className="mt-5 text-[10px] tracking-wider text-[#673016]/70">
-            NAIL DESIGNER
+            NAIL & BROW DESIGN
           </p>
 
           <Link
