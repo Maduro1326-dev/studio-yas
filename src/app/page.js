@@ -144,10 +144,13 @@ export default function Home() {
           >
             Fale pelo WhatsApp
           </a>
-
-          <Link href="/portfolio" className="studio-button">
-            Conhecer o portfólio
-          </Link>
+<a
+  href="/portfolio.pdf"
+  download="Portfolio-Studio-Yas.pdf"
+  className="studio-button"
+>
+  Conhecer o portfólio
+</a>
         </nav>
 
         {/* Serviços */}
