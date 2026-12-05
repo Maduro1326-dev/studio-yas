@@ -53,7 +53,7 @@ export default function Home() {
 
           <a
             href="/portfoliostudioyas.pdf"
-            download="Portfolio-Studio-Yas.pdf"
+            download="portfoliostudioyas.pdf"
             className="studio-button"
           >
             Conhecer o portfólio
