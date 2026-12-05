@@ -52,7 +52,7 @@ export default function Home() {
           </a>
 
           <a
-            href="/portfolio.pdf"
+            href="/portfoliostudioyas.pdf"
             download="Portfolio-Studio-Yas.pdf"
             className="studio-button"
           >
