@@ -52,12 +52,12 @@ export default function Home() {
           </a>
 
           <a
-            href="/portfoliostudioyas.pdf"
-            download="portfoliostudioyas.pdf"
-            className="studio-button"
-          >
-            Conhecer o portfólio
-          </a>
+  href="/portfoliostudioyas.pdf"
+  download="Portfolio-Studio-Yas.pdf"
+  className="studio-button"
+>
+  Conhecer o portfólio
+</a>
         </nav>
 
         {/* Rodapé */}
