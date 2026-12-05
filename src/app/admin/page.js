@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Trash2,
   ArrowLeft,
+  Plus,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -29,16 +30,36 @@ const outlineStyle =
 const dangerStyle =
   "inline-flex items-center justify-center gap-2 rounded-xl border border-red-300 px-4 py-3 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50";
 
+const categories = [
+  "Unhas em gel",
+  "Unhas tradicionais",
+  "Sobrancelhas",
+  "Personalizado",
+];
+
 function localDateTime(date, time) {
-  return new Date(
-    `${date}T${time}:00-03:00`
-  ).toISOString();
+  return new Date(`${date}T${time}:00-03:00`).toISOString();
 }
 
 function nextDate(date) {
   const d = new Date(`${date}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
+}
+
+function dateKey(value) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(value));
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
 }
 
 function formatDate(value) {
@@ -65,30 +86,13 @@ function formatPrice(price) {
 }
 
 function monthKey(value) {
-  const parts = new Intl.DateTimeFormat("pt-BR", {
-    timeZone: ZONE,
-    year: "numeric",
-    month: "2-digit",
-  }).formatToParts(new Date(value));
-
-  const year = parts.find(
-    (part) => part.type === "year"
-  ).value;
-
-  const month = parts.find(
-    (part) => part.type === "month"
-  ).value;
-
-  return `${year}-${month}`;
+  return dateKey(value).slice(0, 7);
 }
 
 function whatsappNumber(phone) {
   const digits = String(phone || "").replace(/\D/g, "");
 
-  if (
-    digits.startsWith("55") &&
-    digits.length >= 12
-  ) {
+  if (digits.startsWith("55") && digits.length >= 12) {
     return digits;
   }
 
@@ -106,6 +110,26 @@ function statusLabel(status) {
   return labels[status] || status;
 }
 
+function dayLabel(date) {
+  const today = dateKey(new Date());
+  const tomorrow = nextDate(today);
+
+  const formatted = new Date(
+    `${date}T12:00:00-03:00`
+  ).toLocaleDateString("pt-BR", {
+    timeZone: ZONE,
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+
+  if (date === today) return `Hoje — ${formatted}`;
+  if (date === tomorrow) return `Amanhã — ${formatted}`;
+
+  return formatted;
+}
+
 export default function AdminPage() {
   const [session, setSession] = useState(null);
   const [checking, setChecking] = useState(true);
@@ -119,7 +143,7 @@ export default function AdminPage() {
   const [activeTab, setActiveTab] = useState("agenda");
 
   const [appointments, setAppointments] = useState([]);
-  const [agendaLimpa, setAgendaLimpa] = useState(false);
+  const [showBooking, setShowBooking] = useState(false);
   const [loadingAgenda, setLoadingAgenda] = useState(false);
   const [agendaError, setAgendaError] = useState("");
   const [agendaMessage, setAgendaMessage] = useState("");
@@ -143,8 +167,20 @@ export default function AdminPage() {
   const [blockDate, setBlockDate] = useState("");
   const [blockType, setBlockType] = useState("hours");
   const [startTime, setStartTime] = useState("09:00");
-  const [endTime, setEndTime] = useState("18:00");
+  const [endTime, setEndTime] = useState("21:00");
   const [reason, setReason] = useState("");
+
+  const [agora, setAgora] = useState(() => Date.now());
+
+  // ATUALIZAÇÃO DO HORÁRIO
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setAgora(Date.now());
+    }, 60000);
+
+    return () => clearInterval(interval);
+  }, []);
 
   // AUTENTICAÇÃO
 
@@ -181,6 +217,7 @@ export default function AdminPage() {
       setAppointments([]);
       setBlocks([]);
       setChecking(false);
+      setShowBooking(false);
       return;
     }
 
@@ -208,6 +245,8 @@ export default function AdminPage() {
     }
   }, [session?.user?.id, isAdmin]);
 
+  // LOGIN
+
   async function handleLogin(event) {
     event.preventDefault();
 
@@ -233,6 +272,8 @@ export default function AdminPage() {
     }
   }
 
+  // LOGOUT
+
   async function handleLogout() {
     await supabase.auth.signOut();
 
@@ -240,6 +281,7 @@ export default function AdminPage() {
     setBlocks([]);
     setIsAdmin(false);
     setActiveTab("agenda");
+    setShowBooking(false);
     setPassword("");
   }
 
@@ -267,7 +309,8 @@ export default function AdminPage() {
               status,
               services (
                 name,
-                price
+                price,
+                category
               )
             `)
             .order("starts_at", { ascending: true })
@@ -289,6 +332,7 @@ export default function AdminPage() {
       }
 
       setAppointments(registros);
+      setAgora(Date.now());
 
       return true;
     } catch (queryError) {
@@ -304,14 +348,30 @@ export default function AdminPage() {
     }
   }
 
-  // LIMPAR AGENDA SEM EXCLUIR
+  // NOVO AGENDAMENTO
 
-  function limparAgenda() {
-    setAgendaLimpa(true);
+  async function agendamentoSalvo() {
+    setShowBooking(false);
+
+    const atualizado = await carregarAgendamentos();
 
     setAgendaMessage(
-      "Agenda limpa! Os registros anteriores continuam disponíveis no histórico."
+      atualizado
+        ? "Agendamento cadastrado com sucesso!"
+        : "Agendamento salvo. Atualize a agenda para visualizar."
     );
+  }
+
+  // LIMPAR AGENDA SEM EXCLUIR
+
+  async function limparAgenda() {
+    const atualizado = await carregarAgendamentos();
+
+    if (atualizado) {
+      setAgendaMessage(
+        "Agenda organizada! Os registros anteriores continuam disponíveis no histórico."
+      );
+    }
   }
 
   function abrirHistorico() {
@@ -337,7 +397,7 @@ export default function AdminPage() {
     }
 
     const link =
-      `https://studio-yas.pages.dev/remarcar?token=${encodeURIComponent(token)}`;
+      `https://studioyas.com.br/remarcar?token=${encodeURIComponent(token)}`;
 
     const nome = appointment.client_name.split(" ")[0];
 
@@ -408,7 +468,7 @@ Pedimos desculpas pelo inconveniente!
 
 Você pode escolher uma nova data e horário pelo nosso site:
 
-https://studio-yas.pages.dev/agendar
+https://studioyas.com.br/agendar
 
 ✨ A beleza mora nos detalhes.`;
 
@@ -426,9 +486,7 @@ https://studio-yas.pages.dev/agendar
     }
   }
 
-  // SEPARAÇÃO DA AGENDA E HISTÓRICO
-
-  const agora = Date.now();
+  // SEPARAÇÃO AUTOMÁTICA DA AGENDA E HISTÓRICO
 
   const historico = appointments.filter(
     (appointment) =>
@@ -446,16 +504,35 @@ https://studio-yas.pages.dev/agendar
         new Date(b.starts_at) - new Date(a.starts_at)
     );
 
-  const agendamentosVisiveis = agendaLimpa
-    ? appointments.filter(
-        (appointment) =>
-          appointment.status !== "cancelled" &&
-          new Date(appointment.ends_at).getTime() >= agora
-      )
-    : appointments;
+  const agendamentosVisiveis = appointments
+    .filter(
+      (appointment) =>
+        appointment.status !== "cancelled" &&
+        new Date(appointment.ends_at).getTime() >= agora
+    )
+    .sort(
+      (a, b) =>
+        new Date(a.starts_at) - new Date(b.starts_at)
+    );
 
-  const ocultados =
-    appointments.length - agendamentosVisiveis.length;
+  // AGRUPAMENTO POR DATA
+
+  const agendaAgrupada = agendamentosVisiveis.reduce(
+    (groups, appointment) => {
+      const date = dateKey(appointment.starts_at);
+
+      if (!groups[date]) {
+        groups[date] = [];
+      }
+
+      groups[date].push(appointment);
+
+      return groups;
+    },
+    {}
+  );
+
+  const diasAgenda = Object.keys(agendaAgrupada).sort();
 
   // EXCLUSÃO DO HISTÓRICO
 
@@ -692,9 +769,18 @@ https://studio-yas.pages.dev/agendar
         className="rounded-2xl border border-[#EAD1BD] bg-[#F4E5DC] p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-lg font-semibold text-[#673016]">
-            {appointment.client_name}
-          </h3>
+
+          <div>
+            <p className="mb-1 text-sm font-semibold text-[#A97765]">
+              {formatTime(appointment.starts_at)}
+              {" às "}
+              {formatTime(appointment.ends_at)}
+            </p>
+
+            <h3 className="text-lg font-semibold text-[#673016]">
+              {appointment.client_name}
+            </h3>
+          </div>
 
           <span
             className={`rounded-full px-3 py-1 text-sm ${
@@ -707,7 +793,13 @@ https://studio-yas.pages.dev/agendar
           </span>
         </div>
 
-        <p className="mt-3 text-[#3E2118]">
+        {appointment.services?.category && (
+          <p className="mt-3 text-xs font-medium uppercase tracking-wide text-[#A97765]">
+            {appointment.services.category}
+          </p>
+        )}
+
+        <p className="mt-2 text-[#3E2118]">
           Serviço:{" "}
           {appointment.services?.name ??
             "Não informado"}
@@ -721,12 +813,6 @@ https://studio-yas.pages.dev/agendar
           Data: {formatDate(appointment.starts_at)}
         </p>
 
-        <p className="mt-1 text-[#3E2118]">
-          Horário: {formatTime(appointment.starts_at)}
-          {" às "}
-          {formatTime(appointment.ends_at)}
-        </p>
-
         <p className="mt-2 font-semibold text-[#673016]">
           Valor:{" "}
           {formatPrice(appointment.services?.price)}
@@ -734,6 +820,7 @@ https://studio-yas.pages.dev/agendar
 
         {podeAlterar && (
           <div className="mt-4 flex flex-wrap gap-3">
+
             <button
               type="button"
               onClick={() =>
@@ -753,6 +840,7 @@ https://studio-yas.pages.dev/agendar
             >
               Solicitar remarcação
             </button>
+
           </div>
         )}
       </div>
@@ -776,11 +864,13 @@ https://studio-yas.pages.dev/agendar
   if (!session) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#F4E5DC] px-4">
+
         <form
           onSubmit={handleLogin}
           className="w-full max-w-md rounded-3xl bg-white p-8 shadow-lg"
         >
           <div className="mb-8 text-center">
+
             <LockKeyhole
               size={30}
               className="mx-auto mb-4 text-[#673016]"
@@ -793,11 +883,13 @@ https://studio-yas.pages.dev/agendar
             <p className="mt-2 text-[#A97765]">
               Acesso administrativo
             </p>
+
           </div>
 
           <input
             type="email"
             placeholder="E-mail"
+            autoComplete="email"
             value={email}
             onChange={(event) =>
               setEmail(event.target.value)
@@ -809,6 +901,7 @@ https://studio-yas.pages.dev/agendar
           <input
             type="password"
             placeholder="Senha"
+            autoComplete="current-password"
             value={password}
             onChange={(event) =>
               setPassword(event.target.value)
@@ -830,6 +923,7 @@ https://studio-yas.pages.dev/agendar
           >
             {loading ? "Entrando..." : "Entrar"}
           </button>
+
         </form>
       </main>
     );
@@ -840,6 +934,7 @@ https://studio-yas.pages.dev/agendar
   if (!isAdmin) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[#F4E5DC] px-4 text-center">
+
         <h1 className="font-serif text-3xl text-[#673016]">
           Acesso não autorizado
         </h1>
@@ -855,6 +950,7 @@ https://studio-yas.pages.dev/agendar
         >
           Sair
         </button>
+
       </main>
     );
   }
@@ -863,9 +959,11 @@ https://studio-yas.pages.dev/agendar
 
   return (
     <main className="min-h-screen bg-[#F4E5DC] px-4 py-10">
+
       <div className="mx-auto max-w-5xl">
 
         <header className="mb-8 flex items-center justify-between gap-3">
+
           <div>
             <h1 className="font-serif text-4xl text-[#673016]">
               Studio Yas
@@ -883,6 +981,7 @@ https://studio-yas.pages.dev/agendar
             <LogOut size={18} />
             Sair
           </button>
+
         </header>
 
         <div className="rounded-3xl bg-white p-6 shadow-lg">
@@ -890,6 +989,7 @@ https://studio-yas.pages.dev/agendar
           {/* MENU PRINCIPAL */}
 
           <div className="mb-8 flex flex-wrap gap-3">
+
             {tabs.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
@@ -906,60 +1006,116 @@ https://studio-yas.pages.dev/agendar
                 {label}
               </button>
             ))}
+
           </div>
 
           {/* AGENDA */}
 
           {activeTab === "agenda" && (
             <section>
+
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+
                 <h2 className="text-2xl font-semibold text-[#3E2118]">
                   Agenda de clientes
                 </h2>
 
-                <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAgendaMessage("");
+                    setShowBooking(true);
+                  }}
+                  disabled={showBooking}
+                  className={buttonStyle}
+                >
+                  <Plus size={20} />
+                  Novo agendamento
+                </button>
 
-                  <button
-                    type="button"
-                    onClick={limparAgenda}
-                    className={outlineStyle}
-                  >
-                    <Trash2 size={17} />
-                    Limpar agenda
-                  </button>
+              </div>
 
-                  <button
-                    type="button"
-                    onClick={carregarAgendamentos}
-                    disabled={loadingAgenda}
-                    className={buttonStyle}
-                  >
-                    <RefreshCw size={17} />
-                    Atualizar
-                  </button>
+              {/* FORMULÁRIO MANUAL */}
 
-                  <button
-                    type="button"
-                    onClick={abrirHistorico}
-                    className={outlineStyle}
-                  >
-                    <History size={17} />
-                    Histórico
-                  </button>
+              {showBooking && (
+                <ManualBooking
+                  onClose={() => setShowBooking(false)}
+                  onSaved={agendamentoSalvo}
+                />
+              )}
+
+              {/* CONTROLES DA AGENDA */}
+
+              <div className="mb-6 flex flex-wrap gap-2">
+
+                <button
+                  type="button"
+                  onClick={limparAgenda}
+                  disabled={loadingAgenda}
+                  className={outlineStyle}
+                >
+                  <Trash2 size={17} />
+                  Limpar agenda
+                </button>
+
+                <button
+                  type="button"
+                  onClick={carregarAgendamentos}
+                  disabled={loadingAgenda}
+                  className={buttonStyle}
+                >
+                  <RefreshCw size={17} />
+                  Atualizar
+                </button>
+
+                <button
+                  type="button"
+                  onClick={abrirHistorico}
+                  className={outlineStyle}
+                >
+                  <History size={17} />
+                  Histórico
+                </button>
+
+              </div>
+
+              {/* RESUMO DA AGENDA */}
+
+              <div className="mb-6 grid grid-cols-2 gap-4">
+
+                <div className="rounded-2xl border border-[#EAD1BD] p-4">
+
+                  <p className="text-sm text-[#A97765]">
+                    Atendimentos de hoje
+                  </p>
+
+                  <p className="mt-2 text-3xl font-semibold text-[#673016]">
+                    {agendamentosVisiveis.filter(
+                      (appointment) =>
+                        dateKey(appointment.starts_at) ===
+                        dateKey(new Date())
+                    ).length}
+                  </p>
 
                 </div>
+
+                <div className="rounded-2xl border border-[#EAD1BD] p-4">
+
+                  <p className="text-sm text-[#A97765]">
+                    Agendamentos ativos
+                  </p>
+
+                  <p className="mt-2 text-3xl font-semibold text-[#673016]">
+                    {agendamentosVisiveis.length}
+                  </p>
+
+                </div>
+
               </div>
 
               {agendaMessage && (
-                <p className="mb-4 rounded-xl bg-[#F4E5DC] p-3 text-sm text-[#673016]">
+                <p className="mb-4 rounded-xl bg-green-50 p-3 text-sm text-green-700">
                   {agendaMessage}
-                </p>
-              )}
-
-              {agendaLimpa && (
-                <p className="mb-5 text-sm text-[#A97765]">
-                  {ocultados} registro(s) ocultado(s).
-                  Nenhum agendamento foi apagado.
                 </p>
               )}
 
@@ -978,20 +1134,52 @@ https://studio-yas.pages.dev/agendar
               {!loadingAgenda &&
                 !agendaError &&
                 agendamentosVisiveis.length === 0 && (
-                  <p className="text-[#A97765]">
-                    Nenhum agendamento para exibir.
+                  <p className="rounded-xl bg-[#F4E5DC] p-5 text-center text-[#A97765]">
+                    Nenhum agendamento ativo.
                   </p>
                 )}
 
-              <div className="space-y-4">
-                {agendamentosVisiveis.map(
-                  (appointment) =>
-                    renderAppointment(
-                      appointment,
-                      true
-                    )
-                )}
+              {/* AGENDA AGRUPADA POR DIA */}
+
+              <div className="space-y-8">
+
+                {diasAgenda.map((date) => (
+                  <section key={date}>
+
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[#EAD1BD] pb-3">
+
+                      <h3 className="flex items-center gap-2 text-lg font-semibold capitalize text-[#673016]">
+
+                        <CalendarDays size={20} />
+
+                        {dayLabel(date)}
+
+                      </h3>
+
+                      <span className="text-sm text-[#A97765]">
+                        {agendaAgrupada[date].length}
+                        {" atendimento(s)"}
+                      </span>
+
+                    </div>
+
+                    <div className="space-y-3">
+
+                      {agendaAgrupada[date].map(
+                        (appointment) =>
+                          renderAppointment(
+                            appointment,
+                            true
+                          )
+                      )}
+
+                    </div>
+
+                  </section>
+                ))}
+
               </div>
+
             </section>
           )}
 
@@ -1001,6 +1189,7 @@ https://studio-yas.pages.dev/agendar
             <section>
 
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+
                 <h2 className="flex items-center gap-2 text-2xl font-semibold text-[#3E2118]">
                   <History size={24} />
                   Histórico
@@ -1016,6 +1205,7 @@ https://studio-yas.pages.dev/agendar
                   <ArrowLeft size={17} />
                   Voltar à agenda
                 </button>
+
               </div>
 
               <div className="mb-6 rounded-2xl bg-[#F4E5DC] p-5">
@@ -1091,11 +1281,13 @@ https://studio-yas.pages.dev/agendar
                   </button>
 
                 </div>
+
               </div>
 
               <div className="mb-6 grid grid-cols-2 gap-4">
 
                 <div className="rounded-2xl border border-[#EAD1BD] p-4">
+
                   <p className="text-sm text-[#A97765]">
                     Registros no mês
                   </p>
@@ -1103,9 +1295,11 @@ https://studio-yas.pages.dev/agendar
                   <p className="mt-2 text-3xl font-semibold text-[#673016]">
                     {historicoMes.length}
                   </p>
+
                 </div>
 
                 <div className="rounded-2xl border border-[#EAD1BD] p-4">
+
                   <p className="text-sm text-[#A97765]">
                     Histórico total carregado
                   </p>
@@ -1113,6 +1307,7 @@ https://studio-yas.pages.dev/agendar
                   <p className="mt-2 text-3xl font-semibold text-[#673016]">
                     {historico.length}
                   </p>
+
                 </div>
 
               </div>
@@ -1150,6 +1345,7 @@ https://studio-yas.pages.dev/agendar
                 )}
 
               <div className="space-y-4">
+
                 {historicoMes.map(
                   (appointment) =>
                     renderAppointment(
@@ -1157,13 +1353,14 @@ https://studio-yas.pages.dev/agendar
                       false
                     )
                 )}
+
               </div>
 
               <p className="mt-6 text-sm text-[#A97765]">
                 O histórico contém agendamentos
                 cancelados ou com horário encerrado.
-                A exclusão é permanente e não remove
-                agendamentos ativos.
+                A exclusão é permanente e pode afetar
+                os futuros relatórios financeiros.
               </p>
 
             </section>
@@ -1189,6 +1386,7 @@ https://studio-yas.pages.dev/agendar
               >
 
                 <div>
+
                   <label
                     htmlFor="block-date"
                     className="mb-1 block font-medium text-[#3E2118]"
@@ -1208,9 +1406,11 @@ https://studio-yas.pages.dev/agendar
                     }
                     className={inputStyle}
                   />
+
                 </div>
 
                 <div>
+
                   <label
                     htmlFor="block-type"
                     className="mb-1 block font-medium text-[#3E2118]"
@@ -1228,6 +1428,7 @@ https://studio-yas.pages.dev/agendar
                     }
                     className={inputStyle}
                   >
+
                     <option value="hours">
                       Intervalo de horas
                     </option>
@@ -1235,13 +1436,16 @@ https://studio-yas.pages.dev/agendar
                     <option value="day">
                       Dia inteiro
                     </option>
+
                   </select>
+
                 </div>
 
                 {blockType === "hours" && (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 
                     <div>
+
                       <label
                         htmlFor="block-start"
                         className="mb-1 block font-medium text-[#3E2118]"
@@ -1261,9 +1465,11 @@ https://studio-yas.pages.dev/agendar
                         }
                         className={inputStyle}
                       />
+
                     </div>
 
                     <div>
+
                       <label
                         htmlFor="block-end"
                         className="mb-1 block font-medium text-[#3E2118]"
@@ -1283,12 +1489,14 @@ https://studio-yas.pages.dev/agendar
                         }
                         className={inputStyle}
                       />
+
                     </div>
 
                   </div>
                 )}
 
                 <div>
+
                   <label
                     htmlFor="block-reason"
                     className="mb-1 block font-medium text-[#3E2118]"
@@ -1307,6 +1515,7 @@ https://studio-yas.pages.dev/agendar
                     placeholder="Ex.: folga, compromisso, férias"
                     className={inputStyle}
                   />
+
                 </div>
 
                 <button
@@ -1372,6 +1581,7 @@ https://studio-yas.pages.dev/agendar
                     key={block.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAD1BD] p-4"
                   >
+
                     <div>
 
                       <p className="font-semibold text-[#673016]">
@@ -1433,7 +1643,715 @@ https://studio-yas.pages.dev/agendar
           )}
 
         </div>
+
       </div>
+
     </main>
   );
+}
+
+// FORMULÁRIO DE AGENDAMENTO MANUAL
+
+function ManualBooking({ onClose, onSaved }) {
+
+  const [services, setServices] = useState([]);
+  const [category, setCategory] = useState("");
+  const [serviceId, setServiceId] = useState("");
+
+  const [customName, setCustomName] = useState("");
+  const [price, setPrice] = useState("");
+  const [duration, setDuration] = useState("60");
+
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
+  const [slots, setSlots] = useState([]);
+
+  const [loadingSlots, setLoadingSlots] =
+    useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [revision, setRevision] = useState(0);
+
+  const custom = category === "Personalizado";
+
+  const service = services.find(
+    (item) =>
+      item.id === serviceId &&
+      item.category === category
+  );
+
+  const minutes = custom
+    ? Number(duration)
+    : service?.duration_minutes;
+
+  const today = dateKey(new Date());
+
+  // CARREGAR SERVIÇOS
+
+  useEffect(() => {
+
+    let active = true;
+
+    async function loadServices() {
+
+      const { data, error } = await supabase
+        .from("services")
+        .select(
+          "id, name, price, duration_minutes, category"
+        )
+        .eq("active", true)
+        .order("name");
+
+      if (!active) return;
+
+      if (error) {
+        setCatalogError(error.message);
+      } else {
+        setServices(data ?? []);
+      }
+
+    }
+
+    loadServices();
+
+    return () => {
+      active = false;
+    };
+
+  }, []);
+
+  // CONSULTAR HORÁRIOS DISPONÍVEIS
+
+  useEffect(() => {
+
+    let active = true;
+
+    setSlots([]);
+    setTime("");
+    setLoadingSlots(false);
+
+    if (!date || !minutes) return;
+
+    async function loadSlots() {
+
+      setLoadingSlots(true);
+
+      const { data, error } = await supabase.rpc(
+        "get_available_slots",
+        {
+          p_date: date,
+          p_duration_minutes: minutes,
+        }
+      );
+
+      if (!active) return;
+
+      if (error) {
+        setError(error.message);
+      } else {
+        setSlots(data ?? []);
+      }
+
+      setLoadingSlots(false);
+
+    }
+
+    loadSlots();
+
+    return () => {
+      active = false;
+    };
+
+  }, [
+    date,
+    minutes,
+    serviceId,
+    category,
+    revision,
+  ]);
+
+  // VALIDAÇÃO DO FORMULÁRIO
+
+  const nameValid =
+    name.trim().length >= 2 &&
+    name.trim().length <= 100;
+
+  const phoneValid = /^\d{10,13}$/.test(phone);
+
+  const customValid =
+    customName.trim().length >= 2 &&
+    customName.trim().length <= 100 &&
+    price !== "" &&
+    Number.isFinite(Number(price)) &&
+    Number(price) >= 0 &&
+    Number(price) <= 100000 &&
+    Number(duration) >= 15 &&
+    Number(duration) <= 480 &&
+    Number(duration) % 15 === 0;
+
+  const ready =
+    nameValid &&
+    phoneValid &&
+    Boolean(date) &&
+    Boolean(time) &&
+    slots.some((slot) => slot.slot_time === time) &&
+    (custom ? customValid : Boolean(service));
+
+  // SALVAR AGENDAMENTO MANUAL
+
+  async function save(event) {
+
+    event.preventDefault();
+
+    if (!ready || saving || loadingSlots) return;
+
+    setSaving(true);
+    setError("");
+
+    try {
+
+      const { data, error } = await supabase.rpc(
+        "create_admin_booking",
+        {
+          p_service_id: custom ? null : serviceId,
+          p_date: date,
+          p_time: time,
+          p_client_name: name.trim(),
+          p_client_phone: phone,
+          p_custom_name: custom
+            ? customName.trim()
+            : null,
+          p_custom_price: custom
+            ? Number(price)
+            : null,
+          p_custom_duration: custom
+            ? Number(duration)
+            : null,
+        }
+      );
+
+      if (error) throw error;
+
+      if (!data) {
+        throw new Error(
+          "Não foi possível confirmar o agendamento."
+        );
+      }
+
+    } catch (err) {
+
+      setError(
+        err.message ||
+        "Não foi possível salvar o agendamento."
+      );
+
+      setRevision((previous) => previous + 1);
+      setSaving(false);
+
+      return;
+
+    }
+
+    await onSaved();
+
+  }
+
+  return (
+
+    <form
+      onSubmit={save}
+      className="mb-6 space-y-5 rounded-2xl border border-[#EAD1BD] bg-[#F4E5DC] p-5"
+    >
+
+      <div>
+
+        <h3 className="text-xl font-semibold text-[#673016]">
+          Novo agendamento
+        </h3>
+
+        <p className="mt-1 text-sm text-[#A97765]">
+          Cadastre manualmente um atendimento.
+        </p>
+
+      </div>
+
+      <fieldset
+        disabled={saving}
+        className="space-y-4 disabled:opacity-60"
+      >
+
+        {/* NOME DA CLIENTE */}
+
+        <div>
+
+          <label
+            htmlFor="manual-name"
+            className="mb-2 block font-medium text-[#3E2118]"
+          >
+            Nome da cliente
+          </label>
+
+          <input
+            id="manual-name"
+            type="text"
+            required
+            maxLength={100}
+            value={name}
+            onChange={(event) =>
+              setName(event.target.value)
+            }
+            placeholder="Nome completo"
+            className={inputStyle}
+          />
+
+        </div>
+
+        {/* WHATSAPP */}
+
+        <div>
+
+          <label
+            htmlFor="manual-phone"
+            className="mb-2 block font-medium text-[#3E2118]"
+          >
+            WhatsApp com DDD
+          </label>
+
+          <input
+            id="manual-phone"
+            type="tel"
+            required
+            inputMode="numeric"
+            maxLength={13}
+            value={phone}
+            onChange={(event) =>
+              setPhone(
+                event.target.value
+                  .replace(/\D/g, "")
+                  .slice(0, 13)
+              )
+            }
+            placeholder="47999999999"
+            className={inputStyle}
+          />
+
+        </div>
+
+        {/* CATEGORIA */}
+
+        <div>
+
+          <label
+            htmlFor="manual-category"
+            className="mb-2 block font-medium text-[#3E2118]"
+          >
+            Categoria
+          </label>
+
+          <select
+            id="manual-category"
+            required
+            value={category}
+            onChange={(event) => {
+
+              setCategory(event.target.value);
+              setServiceId("");
+              setTime("");
+              setSlots([]);
+              setError("");
+
+            }}
+            className={inputStyle}
+          >
+
+            <option value="">
+              Selecione uma categoria
+            </option>
+
+            {categories.map((item) => (
+              <option
+                key={item}
+                value={item}
+              >
+                {item === "Personalizado"
+                  ? "Serviço personalizado"
+                  : item}
+              </option>
+            ))}
+
+          </select>
+
+        </div>
+
+        {catalogError && (
+          <p className="text-sm text-red-700">
+            Erro no catálogo: {catalogError}
+          </p>
+        )}
+
+        {/* SERVIÇO PERSONALIZADO */}
+
+        {custom ? (
+
+          <div className="space-y-4 rounded-xl border border-[#EAD1BD] bg-white p-4">
+
+            <p className="font-semibold text-[#673016]">
+              Serviço personalizado
+            </p>
+
+            <div>
+
+              <label
+                htmlFor="custom-name"
+                className="mb-2 block font-medium text-[#3E2118]"
+              >
+                Nome do procedimento
+              </label>
+
+              <input
+                id="custom-name"
+                type="text"
+                required
+                maxLength={100}
+                value={customName}
+                onChange={(event) =>
+                  setCustomName(event.target.value)
+                }
+                placeholder="Ex.: Nail Art especial"
+                className={inputStyle}
+              />
+
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+              <div>
+
+                <label
+                  htmlFor="custom-price"
+                  className="mb-2 block font-medium text-[#3E2118]"
+                >
+                  Valor (R$)
+                </label>
+
+                <input
+                  id="custom-price"
+                  type="number"
+                  min="0"
+                  max="100000"
+                  step="0.01"
+                  required
+                  value={price}
+                  onChange={(event) =>
+                    setPrice(event.target.value)
+                  }
+                  placeholder="150,00"
+                  className={inputStyle}
+                />
+
+              </div>
+
+              <div>
+
+                <label
+                  htmlFor="custom-duration"
+                  className="mb-2 block font-medium text-[#3E2118]"
+                >
+                  Duração
+                </label>
+
+                <select
+                  id="custom-duration"
+                  value={duration}
+                  onChange={(event) => {
+
+                    setDuration(event.target.value);
+                    setTime("");
+                    setSlots([]);
+                    setError("");
+
+                  }}
+                  className={inputStyle}
+                >
+
+                  {Array.from(
+                    { length: 32 },
+                    (_, index) => (index + 1) * 15
+                  ).map((minutes) => (
+
+                    <option
+                      key={minutes}
+                      value={minutes}
+                    >
+                      {minutes} minutos
+                    </option>
+
+                  ))}
+
+                </select>
+
+              </div>
+
+            </div>
+
+            <p className="text-xs text-[#A97765]">
+              Este procedimento será exclusivo deste
+              atendimento e não aparecerá no catálogo
+              público do Studio Yas.
+            </p>
+
+          </div>
+
+        ) : category && (
+
+          /* SERVIÇO DO CATÁLOGO */
+
+          <div>
+
+            <label
+              htmlFor="manual-service"
+              className="mb-2 block font-medium text-[#3E2118]"
+            >
+              Procedimento
+            </label>
+
+            <select
+              id="manual-service"
+              required
+              value={serviceId}
+              onChange={(event) => {
+
+                setServiceId(event.target.value);
+                setTime("");
+                setSlots([]);
+                setError("");
+
+              }}
+              className={inputStyle}
+            >
+
+              <option value="">
+                Selecione um procedimento
+              </option>
+
+              {services
+                .filter(
+                  (item) => item.category === category
+                )
+                .map((item) => (
+
+                  <option
+                    key={item.id}
+                    value={item.id}
+                  >
+                    {item.name}
+                    {" — "}
+                    {formatPrice(item.price)}
+                    {" — "}
+                    {item.duration_minutes} min
+                  </option>
+
+                ))}
+
+            </select>
+
+          </div>
+
+        )}
+
+        {/* DATA */}
+
+        {(custom || service) && (
+
+          <div>
+
+            <label
+              htmlFor="manual-date"
+              className="mb-2 block font-medium text-[#3E2118]"
+            >
+              Data do atendimento
+            </label>
+
+            <input
+              id="manual-date"
+              type="date"
+              min={today}
+              required
+              value={date}
+              onChange={(event) => {
+
+                setDate(event.target.value);
+                setTime("");
+                setSlots([]);
+                setError("");
+
+              }}
+              className={inputStyle}
+            />
+
+          </div>
+
+        )}
+
+        {/* HORÁRIOS DISPONÍVEIS */}
+
+        {date && minutes && (
+
+          <div>
+
+            <p className="mb-3 font-medium text-[#3E2118]">
+              Horários disponíveis
+            </p>
+
+            {loadingSlots && (
+              <p className="text-sm text-[#A97765]">
+                Buscando horários disponíveis...
+              </p>
+            )}
+
+            {!loadingSlots && slots.length === 0 && (
+              <p className="text-sm text-[#A97765]">
+                Nenhum horário disponível nesta data.
+              </p>
+            )}
+
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+
+              {slots.map((slot) => (
+
+                <button
+                  key={slot.slot_time}
+                  type="button"
+                  disabled={loadingSlots || saving}
+                  onClick={() =>
+                    setTime(slot.slot_time)
+                  }
+                  className={`rounded-xl border px-3 py-3 font-medium transition ${
+                    time === slot.slot_time
+                      ? "border-[#673016] bg-[#673016] text-white"
+                      : "border-[#EAD1BD] bg-white text-[#673016] hover:bg-[#EAD1BD]"
+                  }`}
+                >
+                  {slot.slot_time}
+                </button>
+
+              ))}
+
+            </div>
+
+          </div>
+
+        )}
+
+        {/* RESUMO DO ATENDIMENTO */}
+
+        {(custom || service) && (
+
+          <div className="rounded-xl border border-[#EAD1BD] bg-white p-4">
+
+            <h4 className="mb-3 font-semibold text-[#673016]">
+              Resumo do atendimento
+            </h4>
+
+            <p className="text-sm text-[#3E2118]">
+              Cliente: {name || "Não informada"}
+            </p>
+
+            <p className="mt-1 text-sm text-[#3E2118]">
+              Serviço:{" "}
+              {custom
+                ? customName || "Personalizado"
+                : service?.name}
+            </p>
+
+            <p className="mt-1 text-sm text-[#3E2118]">
+              Duração: {minutes} minutos
+            </p>
+
+            {date && (
+              <p className="mt-1 text-sm text-[#3E2118]">
+                Data:{" "}
+                {formatDate(`${date}T12:00:00-03:00`)}
+              </p>
+            )}
+
+            {time && (
+              <p className="mt-1 text-sm text-[#3E2118]">
+                Horário: {time}
+              </p>
+            )}
+
+            <div className="mt-4 flex items-center justify-between border-t border-[#EAD1BD] pt-4">
+
+              <span className="font-medium text-[#673016]">
+                Valor do atendimento
+              </span>
+
+              <span className="text-2xl font-semibold text-[#673016]">
+                {formatPrice(
+                  custom
+                    ? price === ""
+                      ? null
+                      : Number(price)
+                    : service?.price
+                )}
+              </span>
+
+            </div>
+
+          </div>
+
+        )}
+
+      </fieldset>
+
+      {/* ERROS */}
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl bg-red-50 p-3 text-sm text-red-700"
+        >
+          {error}
+        </p>
+      )}
+
+      {/* BOTÕES */}
+
+      <div className="flex flex-wrap gap-3">
+
+        <button
+          type="submit"
+          disabled={
+            !ready ||
+            saving ||
+            loadingSlots
+          }
+          className={buttonStyle}
+        >
+          {saving
+            ? "Salvando..."
+            : "Salvar agendamento"}
+        </button>
+
+        <button
+          type="button"
+          disabled={saving}
+          onClick={onClose}
+          className={outlineStyle}
+        >
+          Fechar
+        </button>
+
+      </div>
+
+    </form>
+
+  );
+
 }

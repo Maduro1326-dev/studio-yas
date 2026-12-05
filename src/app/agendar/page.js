@@ -37,6 +37,7 @@ function formatDate(date) {
 
 export default function AgendarPage() {
   const [services, setServices] = useState([]);
+  const [category, setCategory] = useState("");
   const [serviceId, setServiceId] = useState("");
   const [date, setDate] = useState("");
   const [slots, setSlots] = useState([]);
@@ -51,6 +52,16 @@ export default function AgendarPage() {
 
   const today = getTodayInBrazil();
 
+  const categories = [
+    "Unhas em gel",
+    "Unhas tradicionais",
+    "Sobrancelhas",
+  ];
+
+  const filteredServices = services.filter(
+    (service) => service.category === category
+  );
+
   const selectedService = useMemo(
     () => services.find((service) => service.id === serviceId),
     [services, serviceId]
@@ -62,7 +73,7 @@ export default function AgendarPage() {
     async function loadServices() {
       const { data, error: serviceError } = await supabase
         .from("services")
-        .select("id, name, price, duration_minutes")
+        .select("id, name, price, duration_minutes, category")
         .eq("active", true)
         .order("name");
 
@@ -86,6 +97,7 @@ export default function AgendarPage() {
     if (!selectedService || !date) {
       setSlots([]);
       setSelectedTime("");
+      setLoading(false);
       return;
     }
 
@@ -193,6 +205,7 @@ export default function AgendarPage() {
       setError(
         err.message || "Não foi possível concluir o agendamento."
       );
+
       setTurnstileToken("");
       setTurnstileKey((previous) => previous + 1);
     } finally {
@@ -219,6 +232,7 @@ A beleza mora nos detalhes. 🤎`;
 
   function novoAgendamento() {
     setConfirmado(null);
+    setCategory("");
     setServiceId("");
     setDate("");
     setSlots([]);
@@ -233,10 +247,13 @@ A beleza mora nos detalhes. 🤎`;
   return (
     <main className="min-h-screen bg-[#F4E5DC] px-5 py-12">
       <div className="mx-auto max-w-xl rounded-3xl bg-white p-8 shadow-lg">
+
+        {/* Identidade do Studio */}
         <header className="mb-8 text-center">
           <h1 className="font-serif text-4xl text-[#673016]">
             Studio Yas
           </h1>
+
           <p className="mt-2 text-[#A97765]">
             A beleza mora nos detalhes
           </p>
@@ -252,15 +269,19 @@ A beleza mora nos detalhes. 🤎`;
               <p className="font-semibold text-[#673016]">
                 {confirmado.nome}
               </p>
+
               <p className="mt-2">
                 Serviço: {confirmado.servico}
               </p>
+
               <p>
                 Data: {formatDate(confirmado.data)}
               </p>
+
               <p>
                 Horário: {confirmado.horario}
               </p>
+
               <p className="mt-2 font-semibold text-[#673016]">
                 Valor: {formatPrice(confirmado.valor)}
               </p>
@@ -293,40 +314,84 @@ A beleza mora nos detalhes. 🤎`;
               Agende seu momento
             </h2>
 
-            <label
-              htmlFor="service"
-              className="mb-2 block font-medium text-[#3E2118]"
-            >
-              1. Escolha seu serviço
-            </label>
+            {/* 1. Categorias */}
+            <p className="mb-3 font-medium text-[#3E2118]">
+              1. Escolha a categoria
+            </p>
 
-            <select
-              id="service"
-              value={serviceId}
-              onChange={(event) => {
-                setServiceId(event.target.value);
-                setSlots([]);
-                setSelectedTime("");
-                setTurnstileToken("");
-              }}
-              className="mb-6 w-full rounded-xl border border-[#EAD1BD] bg-white p-3 text-[#3E2118]"
-            >
-              <option value="">Selecione um serviço</option>
+            <div className="mb-6 grid gap-3">
+              {categories.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  disabled={loading && Boolean(selectedTime)}
+                  aria-pressed={category === item}
+                  onClick={() => {
+                    if (category === item) return;
 
-              {services.map((service) => (
-                <option key={service.id} value={service.id}>
-                  {service.name} — {formatPrice(service.price)}
-                </option>
+                    setCategory(item);
+                    setServiceId("");
+                    setDate("");
+                    setSlots([]);
+                    setSelectedTime("");
+                    setTurnstileToken("");
+                    setError("");
+                  }}
+                  className={`rounded-xl border p-4 text-left font-medium transition ${
+                    category === item
+                      ? "border-[#673016] bg-[#673016] text-white"
+                      : "border-[#EAD1BD] text-[#3E2118] hover:bg-[#F4E5DC]"
+                  }`}
+                >
+                  {item}
+                </button>
               ))}
-            </select>
+            </div>
 
+            {/* 2. Serviços da categoria */}
+            {category && (
+              <>
+                <label
+                  htmlFor="service"
+                  className="mb-2 block font-medium text-[#3E2118]"
+                >
+                  2. Escolha seu serviço
+                </label>
+
+                <select
+                  id="service"
+                  value={serviceId}
+                  disabled={loading && Boolean(selectedTime)}
+                  onChange={(event) => {
+                    setServiceId(event.target.value);
+                    setError("");
+                    setSlots([]);
+                    setSelectedTime("");
+                    setTurnstileToken("");
+                  }}
+                  className="mb-6 w-full rounded-xl border border-[#EAD1BD] bg-white p-3 text-[#3E2118]"
+                >
+                  <option value="">
+                    Selecione um serviço
+                  </option>
+
+                  {filteredServices.map((service) => (
+                    <option key={service.id} value={service.id}>
+                      {service.name} — {formatPrice(service.price)}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
+
+            {/* 3. Data */}
             {selectedService && (
               <>
                 <label
                   htmlFor="booking-date"
                   className="mb-2 block font-medium text-[#3E2118]"
                 >
-                  2. Escolha a data
+                  3. Escolha a data
                 </label>
 
                 <input
@@ -334,6 +399,7 @@ A beleza mora nos detalhes. 🤎`;
                   type="date"
                   min={today}
                   value={date}
+                  disabled={loading && Boolean(selectedTime)}
                   onChange={(event) => {
                     setDate(event.target.value);
                     setSlots([]);
@@ -345,15 +411,18 @@ A beleza mora nos detalhes. 🤎`;
               </>
             )}
 
+            {/* 4. Horários disponíveis */}
             {selectedService && date && (
               <>
                 <p className="mb-3 font-medium text-[#3E2118]">
-                  3. Escolha o horário
+                  4. Escolha o horário
                 </p>
 
                 {loading && (
                   <p className="mb-4 text-[#A97765]">
-                    Buscando horários disponíveis...
+                    {selectedTime
+                      ? "Confirmando agendamento..."
+                      : "Buscando horários disponíveis..."}
                   </p>
                 )}
 
@@ -368,7 +437,9 @@ A beleza mora nos detalhes. 🤎`;
                     <button
                       key={slot.slot_time}
                       type="button"
+                      disabled={loading}
                       onClick={() => {
+                        if (selectedTime === slot.slot_time) return;
                         setSelectedTime(slot.slot_time);
                         setTurnstileToken("");
                       }}
@@ -385,12 +456,14 @@ A beleza mora nos detalhes. 🤎`;
               </>
             )}
 
+            {/* Mensagens de erro */}
             {error && (
               <p role="alert" className="mt-4 text-red-600">
                 Erro: {error}
               </p>
             )}
 
+            {/* Resumo do agendamento */}
             {selectedService && selectedTime && (
               <div className="mt-8">
                 <div className="rounded-xl bg-[#F4E5DC] p-5">
@@ -399,22 +472,30 @@ A beleza mora nos detalhes. 🤎`;
                   </h3>
 
                   <p className="text-[#3E2118]">
+                    Categoria: {selectedService.category}
+                  </p>
+
+                  <p className="text-[#3E2118]">
                     Serviço: {selectedService.name}
                   </p>
+
                   <p className="text-[#3E2118]">
                     Data: {formatDate(date)}
                   </p>
+
                   <p className="text-[#3E2118]">
                     Horário: {selectedTime}
                   </p>
+
                   <p className="mt-2 font-semibold text-[#673016]">
                     Valor: {formatPrice(selectedService.price)}
                   </p>
                 </div>
 
+                {/* 5. Dados da cliente */}
                 <div className="mt-8">
                   <h3 className="mb-5 text-xl font-semibold text-[#3E2118]">
-                    4. Seus dados
+                    5. Seus dados
                   </h3>
 
                   <label
@@ -430,6 +511,7 @@ A beleza mora nos detalhes. 🤎`;
                     autoComplete="name"
                     maxLength={100}
                     value={clientName}
+                    disabled={loading}
                     onChange={(event) =>
                       setClientName(event.target.value)
                     }
@@ -451,6 +533,7 @@ A beleza mora nos detalhes. 🤎`;
                     inputMode="numeric"
                     maxLength={13}
                     value={clientPhone}
+                    disabled={loading}
                     onChange={(event) =>
                       handlePhoneChange(event.target.value)
                     }
@@ -462,9 +545,10 @@ A beleza mora nos detalhes. 🤎`;
                     Digite somente números, incluindo o DDD.
                   </p>
 
+                  {/* 6. Verificação de segurança */}
                   <div className="mb-6">
                     <p className="mb-3 font-medium text-[#3E2118]">
-                      5. Verificação de segurança
+                      6. Verificação de segurança
                     </p>
 
                     {turnstileSiteKey ? (
@@ -495,6 +579,7 @@ A beleza mora nos detalhes. 🤎`;
                     )}
                   </div>
 
+                  {/* Confirmar agendamento */}
                   <button
                     type="button"
                     onClick={confirmarAgendamento}
