@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -13,6 +12,7 @@ import {
   Trash2,
   ArrowLeft,
   Plus,
+  CheckCircle,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 
@@ -103,7 +103,8 @@ function statusLabel(status) {
   const labels = {
     confirmed: "Confirmado",
     cancelled: "Cancelado",
-    completed: "Concluído",
+    completed: "Atendida",
+    no_show: "Não compareceu",
     pending: "Pendente",
   };
 
@@ -157,6 +158,26 @@ export default function AdminPage() {
 
   const [historyMessage, setHistoryMessage] =
     useState("");
+
+  // ESTADOS FINANCEIROS
+
+  const [financeMonth, setFinanceMonth] = useState(
+    () => monthKey(new Date())
+  );
+
+  const [financialRecords, setFinancialRecords] =
+    useState([]);
+
+  const [loadingFinance, setLoadingFinance] =
+    useState(false);
+
+  const [financeError, setFinanceError] =
+    useState("");
+
+  const [finishingId, setFinishingId] =
+    useState(null);
+
+  // BLOQUEIOS
 
   const [blocks, setBlocks] = useState([]);
   const [loadingBlocks, setLoadingBlocks] = useState(false);
@@ -215,6 +236,7 @@ export default function AdminPage() {
     if (!session) {
       setIsAdmin(false);
       setAppointments([]);
+      setFinancialRecords([]);
       setBlocks([]);
       setChecking(false);
       setShowBooking(false);
@@ -244,6 +266,13 @@ export default function AdminPage() {
       carregarBloqueios();
     }
   }, [session?.user?.id, isAdmin]);
+
+  useEffect(() => {
+    if (session && isAdmin && activeTab === "financeiro") {
+      carregarFinanceiro();
+      carregarAgendamentos();
+    }
+  }, [session?.user?.id, isAdmin, activeTab]);
 
   // LOGIN
 
@@ -275,14 +304,23 @@ export default function AdminPage() {
   // LOGOUT
 
   async function handleLogout() {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      alert("Não foi possível sair.");
+      return;
+    }
 
     setAppointments([]);
+    setFinancialRecords([]);
     setBlocks([]);
     setIsAdmin(false);
     setActiveTab("agenda");
     setShowBooking(false);
     setPassword("");
+    setFinanceError("");
+    setAgendaMessage("");
+    setAgendaError("");
   }
 
   // CARREGAR AGENDAMENTOS
@@ -307,6 +345,7 @@ export default function AdminPage() {
               starts_at,
               ends_at,
               status,
+              booked_price,
               services (
                 name,
                 price,
@@ -348,6 +387,132 @@ export default function AdminPage() {
     }
   }
 
+  // CARREGAR FINANCEIRO
+
+  async function carregarFinanceiro() {
+    setLoadingFinance(true);
+    setFinanceError("");
+
+    try {
+      let registros = [];
+      let inicio = 0;
+      const tamanhoPagina = 500;
+
+      while (true) {
+        const { data, error } = await supabase
+          .from("financial_records")
+          .select(`
+            appointment_id,
+            service_name,
+            amount,
+            appointment_date,
+            completed_at
+          `)
+          .order("appointment_date", {
+            ascending: false,
+          })
+          .order("appointment_id", {
+            ascending: true,
+          })
+          .range(
+            inicio,
+            inicio + tamanhoPagina - 1
+          );
+
+        if (error) throw error;
+
+        registros = [...registros, ...(data || [])];
+
+        if (!data || data.length < tamanhoPagina) {
+          break;
+        }
+
+        inicio += tamanhoPagina;
+      }
+
+      setFinancialRecords(registros);
+
+      return true;
+    } catch (error) {
+      setFinanceError(
+        "Não foi possível carregar o financeiro: " +
+          error.message
+      );
+
+      return false;
+    } finally {
+      setLoadingFinance(false);
+    }
+  }
+
+  // FINALIZAR ATENDIMENTO OU REGISTRAR FALTA
+
+  async function finalizarAtendimento(
+    appointment,
+    status = "completed"
+  ) {
+    if (finishingId || loadingAgenda) return;
+
+    const mensagem =
+      status === "completed"
+        ? `Confirmar atendimento de ${appointment.client_name} no valor de ${formatPrice(appointment.booked_price)}?`
+        : `Confirmar que ${appointment.client_name} não compareceu?`;
+
+    if (!window.confirm(mensagem)) return;
+
+    setFinishingId(appointment.id);
+    setAgendaError("");
+    setAgendaMessage("");
+
+    try {
+      const { data, error } = await supabase.rpc(
+        "finish_studio_appointment",
+        {
+          p_appointment_id: appointment.id,
+          p_status: status,
+        }
+      );
+
+      if (error) throw error;
+
+      if (data !== true) {
+        throw new Error(
+          "Não foi possível finalizar o atendimento."
+        );
+      }
+
+      setAppointments((previous) =>
+        previous.map((item) =>
+          item.id === appointment.id
+            ? { ...item, status }
+            : item
+        )
+      );
+
+      const [agendaOk, financeiroOk] =
+        await Promise.all([
+          carregarAgendamentos(),
+          carregarFinanceiro(),
+        ]);
+
+      if (!agendaOk || !financeiroOk) {
+        setAgendaMessage(
+          "Atendimento registrado. Atualize o painel para conferir os dados."
+        );
+      } else {
+        setAgendaMessage(
+          status === "completed"
+            ? "Atendimento finalizado e registrado no financeiro!"
+            : "Falta registrada. Atendimento enviado ao histórico."
+        );
+      }
+    } catch (error) {
+      setAgendaError(error.message);
+    } finally {
+      setFinishingId(null);
+    }
+  }
+
   // NOVO AGENDAMENTO
 
   async function agendamentoSalvo() {
@@ -369,7 +534,7 @@ export default function AdminPage() {
 
     if (atualizado) {
       setAgendaMessage(
-        "Agenda organizada! Os registros anteriores continuam disponíveis no histórico."
+        "Agenda organizada! Atendimentos finalizados estão no histórico. Os pendentes continuam na agenda."
       );
     }
   }
@@ -486,12 +651,13 @@ https://studioyas.com.br/agendar
     }
   }
 
-  // SEPARAÇÃO AUTOMÁTICA DA AGENDA E HISTÓRICO
+  // SEPARAÇÃO DA AGENDA E HISTÓRICO
 
   const historico = appointments.filter(
     (appointment) =>
-      appointment.status === "cancelled" ||
-      new Date(appointment.ends_at).getTime() < agora
+      ["completed", "cancelled", "no_show"].includes(
+        appointment.status
+      )
   );
 
   const historicoMes = historico
@@ -507,13 +673,17 @@ https://studioyas.com.br/agendar
   const agendamentosVisiveis = appointments
     .filter(
       (appointment) =>
-        appointment.status !== "cancelled" &&
-        new Date(appointment.ends_at).getTime() >= agora
+        appointment.status === "confirmed"
     )
     .sort(
       (a, b) =>
         new Date(a.starts_at) - new Date(b.starts_at)
     );
+
+  const atendimentosAguardando = agendamentosVisiveis.filter(
+    (appointment) =>
+      new Date(appointment.ends_at).getTime() <= agora
+  );
 
   // AGRUPAMENTO POR DATA
 
@@ -534,10 +704,109 @@ https://studioyas.com.br/agendar
 
   const diasAgenda = Object.keys(agendaAgrupada).sort();
 
+  // CÁLCULOS FINANCEIROS
+
+  const registrosFinanceirosMes =
+    financialRecords.filter(
+      (registro) =>
+        registro.appointment_date.slice(0, 7) ===
+        financeMonth
+    );
+
+  const agendamentosFinanceirosMes =
+    appointments.filter(
+      (appointment) =>
+        monthKey(appointment.starts_at) ===
+        financeMonth
+    );
+
+  const agendamentosPendentesMes =
+    agendamentosFinanceirosMes.filter(
+      (appointment) =>
+        appointment.status === "confirmed"
+    );
+
+  const faturamentoRealCentavos =
+    registrosFinanceirosMes.reduce(
+      (total, registro) =>
+        total +
+        Math.round(Number(registro.amount) * 100),
+      0
+    );
+
+  const faturamentoPendenteCentavos =
+    agendamentosPendentesMes.reduce(
+      (total, appointment) =>
+        total +
+        Math.round(
+          Number(appointment.booked_price ?? 0) * 100
+        ),
+      0
+    );
+
+  const faturamentoReal =
+    faturamentoRealCentavos / 100;
+
+  const faturamentoPendente =
+    faturamentoPendenteCentavos / 100;
+
+  const faturamentoPrevisto =
+    (
+      faturamentoRealCentavos +
+      faturamentoPendenteCentavos
+    ) / 100;
+
+  const percentualFinanceiro =
+    faturamentoPrevisto > 0
+      ? (faturamentoReal / faturamentoPrevisto) * 100
+      : 0;
+
+  const totalAtendidos =
+    registrosFinanceirosMes.length;
+
+  const totalPendentes =
+    agendamentosPendentesMes.length;
+
+  const totalCancelados =
+    agendamentosFinanceirosMes.filter(
+      (appointment) =>
+        appointment.status === "cancelled"
+    ).length;
+
+  const totalFaltas =
+    agendamentosFinanceirosMes.filter(
+      (appointment) =>
+        appointment.status === "no_show"
+    ).length;
+
+  const precosPendentesAusentes =
+    agendamentosPendentesMes.some(
+      (appointment) =>
+        appointment.booked_price == null
+    );
+
+  const idsFinanceiros = new Set(
+    financialRecords.map(
+      (registro) => registro.appointment_id
+    )
+  );
+
+  const atendimentosSemRegistroFinanceiro =
+    agendamentosFinanceirosMes.filter(
+      (appointment) =>
+        appointment.status === "completed" &&
+        !idsFinanceiros.has(appointment.id)
+    ).length;
+
   // EXCLUSÃO DO HISTÓRICO
 
   async function limparHistorico(tudo = false) {
-    if (!isAdmin || clearingHistory || loadingAgenda) {
+    if (
+      !isAdmin ||
+      clearingHistory ||
+      loadingAgenda ||
+      finishingId
+    ) {
       return;
     }
 
@@ -555,8 +824,8 @@ https://studioyas.com.br/agendar
 
     const confirmar = window.confirm(
       tudo
-        ? "Deseja excluir definitivamente todos os registros do histórico?"
-        : `Deseja excluir definitivamente o histórico de ${historyMonth}?`
+        ? "Deseja excluir definitivamente todos os registros do histórico? Os registros financeiros já gravados serão preservados."
+        : `Deseja excluir definitivamente o histórico de ${historyMonth}? Os registros financeiros já gravados serão preservados.`
     );
 
     if (!confirmar) return;
@@ -572,6 +841,44 @@ https://studioyas.com.br/agendar
     setHistoryMessage("");
 
     try {
+      const financeiroOk = await carregarFinanceiro();
+
+      if (!financeiroOk) {
+        throw new Error(
+          "Não foi possível verificar os registros financeiros. Nenhum registro foi excluído."
+        );
+      }
+
+      const { data: registrosGravados, error: checkError } =
+        await supabase
+          .from("financial_records")
+          .select("appointment_id")
+          .in(
+            "appointment_id",
+            registros
+              .filter(
+                (item) => item.status === "completed"
+              )
+              .map((item) => item.id)
+              .slice(0, 500)
+          );
+
+      const concluidos = registros.filter(
+        (item) => item.status === "completed"
+      );
+
+      if (concluidos.length > 0) {
+        if (
+          checkError ||
+          concluidos.length > 500 ||
+          registrosGravados?.length !== concluidos.length
+        ) {
+          throw new Error(
+            "Existem atendimentos concluídos que precisam de conferência financeira antes da exclusão."
+          );
+        }
+      }
+
       const { data, error: rpcError } =
         await supabase.rpc(
           "clear_studio_history",
@@ -588,7 +895,7 @@ https://studioyas.com.br/agendar
 
       setHistoryMessage(
         atualizado
-          ? `${data} registro(s) excluído(s) com sucesso.`
+          ? `${data} registro(s) excluído(s). Os valores financeiros registrados foram preservados.`
           : `${data} registro(s) excluído(s). Atualize a página para conferir.`
       );
     } catch (rpcError) {
@@ -758,15 +1065,35 @@ https://studioyas.com.br/agendar
     appointment,
     showActions = false
   ) {
+    const confirmado =
+      appointment.status === "confirmed";
+
+    const iniciou =
+      new Date(appointment.starts_at).getTime() <= agora;
+
+    const terminou =
+      new Date(appointment.ends_at).getTime() <= agora;
+
+    const pendente =
+      confirmado && terminou;
+
+    const podeFinalizar =
+      showActions && confirmado && iniciou;
+
     const podeAlterar =
-      showActions &&
-      appointment.status === "confirmed" &&
-      new Date(appointment.ends_at).getTime() >= agora;
+      showActions && confirmado && !terminou;
+
+    const processando =
+      finishingId === appointment.id;
 
     return (
       <div
         key={appointment.id}
-        className="rounded-2xl border border-[#EAD1BD] bg-[#F4E5DC] p-5"
+        className={`rounded-2xl border p-5 ${
+          pendente
+            ? "border-amber-300 bg-amber-50"
+            : "border-[#EAD1BD] bg-[#F4E5DC]"
+        }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
 
@@ -784,13 +1111,22 @@ https://studioyas.com.br/agendar
 
           <span
             className={`rounded-full px-3 py-1 text-sm ${
-              appointment.status === "cancelled"
+              appointment.status === "completed"
+                ? "bg-green-100 text-green-700"
+                : ["cancelled", "no_show"].includes(
+                    appointment.status
+                  )
                 ? "bg-red-100 text-red-700"
+                : pendente
+                ? "bg-amber-100 text-amber-800"
                 : "bg-white text-[#673016]"
             }`}
           >
-            {statusLabel(appointment.status)}
+            {pendente
+              ? "Aguardando finalização"
+              : statusLabel(appointment.status)}
           </span>
+
         </div>
 
         {appointment.services?.category && (
@@ -815,34 +1151,99 @@ https://studioyas.com.br/agendar
 
         <p className="mt-2 font-semibold text-[#673016]">
           Valor:{" "}
-          {formatPrice(appointment.services?.price)}
+          {formatPrice(appointment.booked_price)}
         </p>
+
+        {pendente && (
+          <p className="mt-3 text-sm text-amber-800">
+            O horário terminou. Confirme se a cliente
+            foi atendida ou não compareceu.
+          </p>
+        )}
+
+        {podeFinalizar && (
+          <div className="mt-4 flex flex-wrap gap-3">
+
+            <button
+              type="button"
+              disabled={
+                !!finishingId ||
+                loadingAgenda ||
+                appointment.booked_price == null
+              }
+              onClick={() =>
+                finalizarAtendimento(
+                  appointment,
+                  "completed"
+                )
+              }
+              className="inline-flex items-center gap-2 rounded-xl bg-green-700 px-4 py-3 font-semibold text-white hover:bg-green-800 disabled:opacity-50"
+            >
+              <CheckCircle size={18} />
+
+              {processando
+                ? "Processando..."
+                : "Finalizar atendimento"}
+            </button>
+
+            {terminou && (
+              <button
+                type="button"
+                disabled={
+                  !!finishingId ||
+                  loadingAgenda
+                }
+                onClick={() =>
+                  finalizarAtendimento(
+                    appointment,
+                    "no_show"
+                  )
+                }
+                className={dangerStyle}
+              >
+                Cliente não compareceu
+              </button>
+            )}
+
+          </div>
+        )}
+
+        {podeFinalizar &&
+          appointment.booked_price == null && (
+            <p className="mt-2 text-sm text-red-700">
+              Este agendamento precisa de um preço
+              registrado antes da finalização.
+            </p>
+          )}
 
         {podeAlterar && (
           <div className="mt-4 flex flex-wrap gap-3">
 
             <button
               type="button"
+              disabled={!!finishingId}
               onClick={() =>
                 cancelarAgendamento(appointment)
               }
-              className="rounded-xl border border-red-300 px-4 py-2 text-red-700 hover:bg-red-50"
+              className="rounded-xl border border-red-300 px-4 py-2 text-red-700 hover:bg-red-50 disabled:opacity-50"
             >
               Cancelar agendamento
             </button>
 
             <button
               type="button"
+              disabled={!!finishingId}
               onClick={() =>
                 gerarLinkRemarcacao(appointment)
               }
-              className="rounded-xl bg-[#673016] px-4 py-2 text-white hover:bg-[#A97765]"
+              className="rounded-xl bg-[#673016] px-4 py-2 text-white hover:bg-[#A97765] disabled:opacity-50"
             >
               Solicitar remarcação
             </button>
 
           </div>
         )}
+
       </div>
     );
   }
@@ -1035,8 +1436,6 @@ https://studioyas.com.br/agendar
 
               </div>
 
-              {/* FORMULÁRIO MANUAL */}
-
               {showBooking && (
                 <ManualBooking
                   onClose={() => setShowBooking(false)}
@@ -1051,7 +1450,9 @@ https://studioyas.com.br/agendar
                 <button
                   type="button"
                   onClick={limparAgenda}
-                  disabled={loadingAgenda}
+                  disabled={
+                    loadingAgenda || !!finishingId
+                  }
                   className={outlineStyle}
                 >
                   <Trash2 size={17} />
@@ -1061,7 +1462,9 @@ https://studioyas.com.br/agendar
                 <button
                   type="button"
                   onClick={carregarAgendamentos}
-                  disabled={loadingAgenda}
+                  disabled={
+                    loadingAgenda || !!finishingId
+                  }
                   className={buttonStyle}
                 >
                   <RefreshCw size={17} />
@@ -1081,12 +1484,12 @@ https://studioyas.com.br/agendar
 
               {/* RESUMO DA AGENDA */}
 
-              <div className="mb-6 grid grid-cols-2 gap-4">
+              <div className="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-3">
 
                 <div className="rounded-2xl border border-[#EAD1BD] p-4">
 
                   <p className="text-sm text-[#A97765]">
-                    Atendimentos de hoje
+                    Pendentes de hoje
                   </p>
 
                   <p className="mt-2 text-3xl font-semibold text-[#673016]">
@@ -1111,7 +1514,27 @@ https://studioyas.com.br/agendar
 
                 </div>
 
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+
+                  <p className="text-sm text-amber-700">
+                    Aguardando finalização
+                  </p>
+
+                  <p className="mt-2 text-3xl font-semibold text-amber-800">
+                    {atendimentosAguardando.length}
+                  </p>
+
+                </div>
+
               </div>
+
+              {atendimentosAguardando.length > 0 && (
+                <p className="mb-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+                  Existem {atendimentosAguardando.length}{" "}
+                  atendimento(s) com horário encerrado.
+                  Confirme a finalização ou registre a falta.
+                </p>
+              )}
 
               {agendaMessage && (
                 <p className="mb-4 rounded-xl bg-green-50 p-3 text-sm text-green-700">
@@ -1255,7 +1678,8 @@ https://studioyas.com.br/agendar
                       clearingHistory ||
                       loadingAgenda ||
                       !historicoMes.length ||
-                      !!agendaError
+                      !!agendaError ||
+                      !!finishingId
                     }
                     className={dangerStyle}
                   >
@@ -1272,7 +1696,8 @@ https://studioyas.com.br/agendar
                       clearingHistory ||
                       loadingAgenda ||
                       !historico.length ||
-                      !!agendaError
+                      !!agendaError ||
+                      !!finishingId
                     }
                     className="inline-flex items-center gap-2 rounded-xl bg-red-700 px-4 py-3 font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                   >
@@ -1301,7 +1726,7 @@ https://studioyas.com.br/agendar
                 <div className="rounded-2xl border border-[#EAD1BD] p-4">
 
                   <p className="text-sm text-[#A97765]">
-                    Histórico total carregado
+                    Histórico total
                   </p>
 
                   <p className="mt-2 text-3xl font-semibold text-[#673016]">
@@ -1331,7 +1756,7 @@ https://studioyas.com.br/agendar
               )}
 
               {historyMessage && (
-                <p className="mb-4 rounded-xl bg-green-50 p-3 text-green-700">
+                <p className="mb-4 rounded-xl bg-green-50 p-3 text-sm text-green-700">
                   {historyMessage}
                 </p>
               )}
@@ -1357,10 +1782,10 @@ https://studioyas.com.br/agendar
               </div>
 
               <p className="mt-6 text-sm text-[#A97765]">
-                O histórico contém agendamentos
-                cancelados ou com horário encerrado.
-                A exclusão é permanente e pode afetar
-                os futuros relatórios financeiros.
+                O histórico contém atendimentos finalizados,
+                cancelados e faltas. A exclusão é permanente,
+                mas os valores já registrados na tabela
+                financeira são preservados.
               </p>
 
             </section>
@@ -1631,13 +2056,406 @@ https://studioyas.com.br/agendar
           {activeTab === "financeiro" && (
             <section>
 
-              <h2 className="text-2xl font-semibold text-[#3E2118]">
-                Financeiro
-              </h2>
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
 
-              <p className="mt-3 text-[#A97765]">
-                Em breve: faturamento diário e mensal.
-              </p>
+                <div>
+
+                  <h2 className="text-2xl font-semibold text-[#3E2118]">
+                    Financeiro
+                  </h2>
+
+                  <p className="mt-1 text-sm text-[#A97765]">
+                    Acompanhe o faturamento do Studio Yas.
+                  </p>
+
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    loadingFinance ||
+                    loadingAgenda ||
+                    !!finishingId
+                  }
+                  onClick={() =>
+                    Promise.all([
+                      carregarFinanceiro(),
+                      carregarAgendamentos(),
+                    ])
+                  }
+                  className={outlineStyle}
+                >
+                  <RefreshCw size={17} />
+                  Atualizar
+                </button>
+
+              </div>
+
+              {/* FILTRO MENSAL */}
+
+              <div className="mb-6 rounded-2xl bg-[#F4E5DC] p-5">
+
+                <label
+                  htmlFor="finance-month"
+                  className="mb-2 block font-semibold text-[#673016]"
+                >
+                  Selecione o mês
+                </label>
+
+                <input
+                  id="finance-month"
+                  type="month"
+                  value={financeMonth}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      setFinanceMonth(
+                        event.target.value
+                      );
+                    }
+                  }}
+                  className={inputStyle}
+                />
+
+              </div>
+
+              {(loadingFinance ||
+                loadingAgenda ||
+                finishingId) && (
+                <p className="mb-4 text-[#A97765]">
+                  Carregando informações financeiras...
+                </p>
+              )}
+
+              {(financeError || agendaError) && (
+                <p className="mb-4 rounded-xl bg-red-50 p-4 text-red-700">
+                  {financeError || agendaError}
+                </p>
+              )}
+
+              {!loadingFinance &&
+                !loadingAgenda &&
+                !finishingId &&
+                !financeError &&
+                !agendaError && (
+                <>
+
+                  {precosPendentesAusentes && (
+                    <p className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-800">
+                      Existem agendamentos sem preço
+                      registrado. O faturamento previsto
+                      pode estar incompleto.
+                    </p>
+                  )}
+
+                  {atendimentosSemRegistroFinanceiro > 0 && (
+                    <p className="mb-4 rounded-xl bg-amber-50 p-4 text-amber-800">
+                      Existem {atendimentosSemRegistroFinanceiro}{" "}
+                      atendimento(s) concluído(s) sem registro
+                      financeiro. Esses valores precisam
+                      ser conferidos antes de serem
+                      contabilizados.
+                    </p>
+                  )}
+
+                  {/* FATURAMENTO PREVISTO */}
+
+                  <div className="mb-4 rounded-3xl bg-[#673016] p-6 text-white">
+
+                    <p className="text-sm tracking-wide text-[#EAD1BD]">
+                      FATURAMENTO MENSAL PREVISTO
+                    </p>
+
+                    <p className="mt-3 text-4xl font-semibold">
+                      {formatPrice(
+                        faturamentoPrevisto
+                      )}
+                    </p>
+
+                    <p className="mt-3 text-sm text-[#EAD1BD]">
+                      Atendimentos realizados +
+                      agendamentos confirmados.
+                    </p>
+
+                  </div>
+
+                  {/* REALIZADO E PENDENTE */}
+
+                  <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+                    <div className="rounded-2xl border border-green-200 bg-green-50 p-5">
+
+                      <p className="text-sm font-medium text-green-700">
+                        FATURAMENTO REAL
+                      </p>
+
+                      <p className="mt-3 text-3xl font-semibold text-green-800">
+                        {formatPrice(
+                          faturamentoReal
+                        )}
+                      </p>
+
+                      <p className="mt-2 text-sm text-green-700">
+                        {totalAtendidos}{" "}
+                        atendimento(s) realizado(s)
+                      </p>
+
+                    </div>
+
+                    <div className="rounded-2xl border border-[#EAD1BD] bg-[#F4E5DC] p-5">
+
+                      <p className="text-sm font-medium text-[#673016]">
+                        A FATURAR
+                      </p>
+
+                      <p className="mt-3 text-3xl font-semibold text-[#673016]">
+                        {formatPrice(
+                          faturamentoPendente
+                        )}
+                      </p>
+
+                      <p className="mt-2 text-sm text-[#A97765]">
+                        {totalPendentes}{" "}
+                        atendimento(s) pendente(s)
+                      </p>
+
+                    </div>
+
+                  </div>
+
+                  {/* PROGRESSO FINANCEIRO */}
+
+                  <div className="mb-6 rounded-2xl border border-[#EAD1BD] p-5">
+
+                    <div className="mb-3 flex items-center justify-between gap-3">
+
+                      <p className="font-semibold text-[#673016]">
+                        Progresso do faturamento
+                      </p>
+
+                      <span className="font-semibold text-[#673016]">
+                        {percentualFinanceiro.toFixed(1)}%
+                      </span>
+
+                    </div>
+
+                    <div className="h-3 overflow-hidden rounded-full bg-[#EAD1BD]">
+
+                      <div
+                        className="h-full rounded-full bg-[#673016] transition-all duration-500"
+                        style={{
+                          width: `${Math.min(
+                            percentualFinanceiro,
+                            100
+                          )}%`,
+                        }}
+                      />
+
+                    </div>
+
+                  </div>
+
+                  {/* INDICADORES */}
+
+                  <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+
+                    {[
+                      {
+                        label: "Atendidos",
+                        value: totalAtendidos,
+                        color: "text-green-700",
+                      },
+                      {
+                        label: "Pendentes",
+                        value: totalPendentes,
+                        color: "text-[#673016]",
+                      },
+                      {
+                        label: "Cancelados",
+                        value: totalCancelados,
+                        color: "text-red-700",
+                      },
+                      {
+                        label: "Faltas",
+                        value: totalFaltas,
+                        color: "text-amber-700",
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.label}
+                        className="rounded-2xl border border-[#EAD1BD] p-4"
+                      >
+
+                        <p className="text-sm text-[#A97765]">
+                          {item.label}
+                        </p>
+
+                        <p
+                          className={`mt-2 text-3xl font-semibold ${item.color}`}
+                        >
+                          {item.value}
+                        </p>
+
+                      </div>
+                    ))}
+
+                  </div>
+
+                  {/* TICKET MÉDIO */}
+
+                  <div className="mb-8 rounded-2xl border border-[#EAD1BD] p-5">
+
+                    <p className="text-sm text-[#A97765]">
+                      Ticket médio dos atendimentos realizados
+                    </p>
+
+                    <p className="mt-2 text-3xl font-semibold text-[#673016]">
+                      {formatPrice(
+                        totalAtendidos > 0
+                          ? faturamentoReal /
+                            totalAtendidos
+                          : 0
+                      )}
+                    </p>
+
+                  </div>
+
+                  {/* ATENDIMENTOS FATURADOS */}
+
+                  <h3 className="mb-4 text-xl font-semibold text-[#673016]">
+                    Atendimentos faturados
+                  </h3>
+
+                  {registrosFinanceirosMes.length === 0 && (
+                    <p className="rounded-xl bg-[#F4E5DC] p-5 text-center text-[#A97765]">
+                      Nenhum atendimento finalizado
+                      neste mês.
+                    </p>
+                  )}
+
+                  <div className="space-y-3">
+
+                    {registrosFinanceirosMes.map(
+                      (registro) => (
+                        <div
+                          key={registro.appointment_id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAD1BD] p-4"
+                        >
+
+                          <div>
+
+                            <p className="font-semibold text-[#673016]">
+                              {registro.service_name}
+                            </p>
+
+                            <p className="mt-1 text-sm text-[#A97765]">
+                              {formatDate(
+                                `${registro.appointment_date}T12:00:00-03:00`
+                              )}
+                            </p>
+
+                          </div>
+
+                          <div className="text-right">
+
+                            <p className="font-semibold text-green-700">
+                              {formatPrice(
+                                registro.amount
+                              )}
+                            </p>
+
+                            <p className="text-xs text-green-600">
+                              Atendimento realizado
+                            </p>
+
+                          </div>
+
+                        </div>
+                      )
+                    )}
+
+                  </div>
+
+                  {/* AGENDAMENTOS A FATURAR */}
+
+                  <h3 className="mb-4 mt-8 text-xl font-semibold text-[#673016]">
+                    Agendamentos a faturar
+                  </h3>
+
+                  {agendamentosPendentesMes.length === 0 && (
+                    <p className="rounded-xl bg-[#F4E5DC] p-5 text-center text-[#A97765]">
+                      Nenhum atendimento pendente
+                      neste mês.
+                    </p>
+                  )}
+
+                  <div className="space-y-3">
+
+                    {agendamentosPendentesMes.map(
+                      (appointment) => (
+                        <div
+                          key={appointment.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#EAD1BD] p-4"
+                        >
+
+                          <div>
+
+                            <p className="font-semibold text-[#673016]">
+                              {appointment.client_name}
+                            </p>
+
+                            <p className="mt-1 text-sm text-[#3E2118]">
+                              {appointment.services?.name ??
+                                "Serviço personalizado ou indisponível"}
+                            </p>
+
+                            <p className="mt-1 text-xs text-[#A97765]">
+                              {formatDate(
+                                appointment.starts_at
+                              )}
+                              {" às "}
+                              {formatTime(
+                                appointment.starts_at
+                              )}
+                            </p>
+
+                          </div>
+
+                          <div className="text-right">
+
+                            <p className="font-semibold text-[#673016]">
+                              {formatPrice(
+                                appointment.booked_price
+                              )}
+                            </p>
+
+                            <p className="text-xs text-[#A97765]">
+                              A faturar
+                            </p>
+
+                          </div>
+
+                        </div>
+                      )
+                    )}
+
+                  </div>
+
+                  <p className="mt-6 text-xs leading-6 text-[#A97765]">
+                    O faturamento real é registrado somente
+                    após a finalização do atendimento.
+                    Os valores são contabilizados pelo mês
+                    da data agendada. Cancelamentos e faltas
+                    não geram faturamento. Os valores
+                    financeiros registrados são preservados
+                    mesmo após a exclusão do histórico.
+                    As quantidades de cancelamentos e faltas
+                    consideram os registros ainda existentes.
+                    O painel não confirma recebimentos
+                    bancários nem desconta despesas.
+                  </p>
+
+                </>
+              )}
 
             </section>
           )}
@@ -1781,7 +2599,8 @@ function ManualBooking({ onClose, onSaved }) {
     name.trim().length >= 2 &&
     name.trim().length <= 100;
 
-  const phoneValid = /^\d{10,13}$/.test(phone);
+  const phoneValid =
+    /^\d{10,13}$/.test(phone);
 
   const customValid =
     customName.trim().length >= 2 &&
@@ -1799,7 +2618,9 @@ function ManualBooking({ onClose, onSaved }) {
     phoneValid &&
     Boolean(date) &&
     Boolean(time) &&
-    slots.some((slot) => slot.slot_time === time) &&
+    slots.some(
+      (slot) => slot.slot_time === time
+    ) &&
     (custom ? customValid : Boolean(service));
 
   // SALVAR AGENDAMENTO MANUAL
@@ -2276,7 +3097,9 @@ function ManualBooking({ onClose, onSaved }) {
             {date && (
               <p className="mt-1 text-sm text-[#3E2118]">
                 Data:{" "}
-                {formatDate(`${date}T12:00:00-03:00`)}
+                {formatDate(
+                  `${date}T12:00:00-03:00`
+                )}
               </p>
             )}
 
