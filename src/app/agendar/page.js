@@ -215,8 +215,7 @@ export default function AgendarPage() {
 
   function abrirWhatsAppConfirmacao() {
     if (!confirmado) return;
-
-    const mensagem = `Olá! 💕
+const mensagem = `Olá! 💕
 
 Meu agendamento no *Studio Yas* foi confirmado! ✨
 
@@ -226,10 +225,22 @@ Meu agendamento no *Studio Yas* foi confirmado! ✨
 
 A beleza mora nos detalhes. 🤎`;
 
-    window.location.href =
-      `https://wa.me/5512992126289?text=${encodeURIComponent(mensagem)}`;
-  }
+const whatsappUrl = new URL(
+  "https://api.whatsapp.com/send"
+);
 
+whatsappUrl.searchParams.set(
+  "phone",
+  "5512992126289"
+);
+
+whatsappUrl.searchParams.set(
+  "text",
+  mensagem
+);
+
+window.location.href = whatsappUrl.toString();
+}
   function novoAgendamento() {
     setConfirmado(null);
     setCategory("");
