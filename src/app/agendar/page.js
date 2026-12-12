@@ -215,21 +215,31 @@ export default function AgendarPage() {
 
   function abrirWhatsAppConfirmacao() {
     if (!confirmado) return;
-const mensagem = `Olá!
+const mensagem = `Olá! 💕
 
-Meu agendamento no *Studio Yas* foi confirmado!
+Meu agendamento no *Studio Yas* foi confirmado! ✨
 
-*Detalhes do agendamento*
+💅 Serviço: ${confirmado.servico}
+📅 Data: ${formatDate(confirmado.data)}
+🕒 Horário: ${confirmado.horario}
 
-Serviço: ${confirmado.servico}
-Data: ${formatDate(confirmado.data)}
-Horário: ${confirmado.horario}
+A beleza mora nos detalhes. 🤎`;
 
-*Studio Yas | Nail & Brow Design*
-_A beleza mora nos detalhes._`;
+const whatsappUrl = new URL(
+  "https://api.whatsapp.com/send"
+);
 
-window.location.href =
-  `https://wa.me/5512992126289?text=${encodeURIComponent(mensagem)}`;
+whatsappUrl.searchParams.set(
+  "phone",
+  "5512992126289"
+);
+
+whatsappUrl.searchParams.set(
+  "text",
+  mensagem
+);
+
+window.location.href = whatsappUrl.toString();
 }
   function novoAgendamento() {
     setConfirmado(null);
